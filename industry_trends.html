@@ -612,7 +612,12 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
         <div class="panel-subtitle" id="industry-panel-subtitle">by 1W return</div>
       </div>
 
-      <div class="drill-bar">
+      <div class="seg small" id="level-toggle" style="margin-bottom:8px;" title="Basic Industry ranks all basic industries across the market, to spot themes early">
+        <button class="seg-btn active" data-level="sector" type="button">Sector › Industry</button>
+        <button class="seg-btn" data-level="basic" type="button">Basic Industry</button>
+      </div>
+
+      <div class="drill-bar" id="drill-bar">
         <select class="select-sm" id="sector-select" aria-label="Sector"></select>
         <span class="drill-arrow">›</span>
         <select class="select-sm" id="industry-select" aria-label="Industry" disabled></select>
@@ -709,7 +714,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
 
   /* Same data source used by index.html / sector_rs.html */
   const RS_DATA_URL =
-    'https://d2k3wq1952nc58.cloudfront.net/nse_rs_data1.csv';
+    'https://d2k3wq1952nc58.cloudfront.net/nse_rs_data.csv';
 
   const LIQUIDITY_THRESHOLD = 70000000;
 
@@ -735,6 +740,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
   let statMode = 'avg';              // 'avg' | 'median'
   let viewMode = 'bars';             // 'bars' | 'table'
   let minStocks = 3;
+  let levelMode = 'sector';          // 'sector' (Sector → Industry drill) | 'basic' (all basic industries)
   let drillSector = null;            // null = sector list; otherwise showing that sector's industries
   let selectedIndustry = null;       // highlighted group in the left list (null while drilled = whole sector)
   let selectedStock = null;
@@ -1004,6 +1010,28 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
   }
 
   /* Open a sector (shows its industries), or pass null to return to the sector list */
+  function setLevel(mode) {
+    levelMode = mode;
+    drillSector = null;
+    selectedIndustry = null;
+    industryFilter = '';
+    industrySearchEl.value = '';
+    allIndustries = mode === 'basic'
+      ? buildIndustries(stocks.filter(s => s.basicIndustry), 'basicIndustry')
+      : allSectors;
+    $('drill-bar').style.display = mode === 'basic' ? 'none' : '';
+    $('level-toggle').querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.level === mode));
+    sectorSelectEl.value = '';
+    fillIndustrySelect();
+    renderIndustries();
+    industryListEl.scrollTop = 0;
+  }
+
+  $('level-toggle').addEventListener('click', e => {
+    const b = e.target.closest('.seg-btn');
+    if (b && b.dataset.level !== levelMode) setLevel(b.dataset.level);
+  });
+
   function openSector(name) {
     const previous = drillSector;
     drillSector = name || null;
@@ -1028,11 +1056,12 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
     if (row) row.scrollIntoView({ block: 'nearest' });
   });
 
-  const levelOne  = () => drillSector ? 'Industry' : 'Sector';
-  const levelMany = () => drillSector ? 'Industries' : 'Sectors';
+  const levelOne  = () => levelMode === 'basic' ? 'Basic Industry' : drillSector ? 'Industry' : 'Sector';
+  const levelMany = () => levelMode === 'basic' ? 'Basic Industries' : drillSector ? 'Industries' : 'Sectors';
 
   /* Stocks behind the right-hand panel */
   function selectedStocks() {
+    if (levelMode === 'basic') return stocks.filter(s => s.basicIndustry === selectedIndustry);
     if (drillSector) {
       return stocks.filter(s => s.sector === drillSector && (!selectedIndustry || s.industry === selectedIndustry));
     }
@@ -1041,6 +1070,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
 
   /* Summary metrics for that same selection */
   function selectedGroup() {
+    if (levelMode === 'basic') return allIndustries.find(g => g.sector === selectedIndustry);
     if (drillSector && !selectedIndustry) return allSectors.find(g => g.sector === drillSector);
     return allIndustries.find(g => g.sector === selectedIndustry);
   }
@@ -1171,9 +1201,11 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
       : '';
 
     const inShown = new Set(industries.map(i => i.sector));
-    const shownStocks = stocks.filter(s => drillSector
-      ? s.sector === drillSector && inShown.has(s.industry)
-      : inShown.has(s.sector));
+    const shownStocks = stocks.filter(s => levelMode === 'basic'
+      ? inShown.has(s.basicIndustry)
+      : drillSector
+        ? s.sector === drillSector && inShown.has(s.industry)
+        : inShown.has(s.sector));
     $('stock-count-sub').textContent = shownStocks.length !== stocks.length
       ? `${shownStocks.length.toLocaleString()} in shown ${levelMany().toLowerCase()}`
       : '';
@@ -1216,7 +1248,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
       ? `by ${label} ${modeWord} return` + (laggardMode ? ' · laggards first' : '')
       : `${modeWord} return · click headers to sort`;
 
-    $('list-title').textContent = drillSector ? 'Industries' : 'Sectors';
+    $('list-title').textContent = levelMany();
     industrySearchEl.placeholder = `Filter ${levelMany().toLowerCase()}…`;
     minStocksEl.title = `Hide ${levelMany().toLowerCase()} with fewer stocks than this (small groups are noisy)`;
 
@@ -1248,7 +1280,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
   function renderIndustryBars(list) {
     industryLegendEl.textContent = 'Bar = ' + (statMode === 'median' ? 'median' : 'average') +
       ' return · line under value = % of stocks advancing · RS = average RS rating · ↑↓ stocks up/down · last number = stocks in ' + levelOne().toLowerCase() +
-      (drillSector ? ' · pick "All industries" above to see the whole sector' : ' · click a sector to see its industries');
+      (levelMode === 'basic' ? '' : drillSector ? ' · pick "All industries" above to see the whole sector' : ' · click a sector to see its industries');
 
     if (!list.length) {
       industryListEl.innerHTML = '<div class="empty-row">No ' + levelMany().toLowerCase() + ' match.</div>';
@@ -1291,7 +1323,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
     industryLegendEl.innerHTML =
       'Cells shaded by strength within each column · RS = average RS rating · &gt;50E = % of stocks above their 50-day EMA · ' +
       'Phase: <b>Leading</b> 1M+3M up · <b>Improving</b> 1M up, 3M down · <b>Weakening</b> 3M up, 1M down · <b>Lagging</b> both down' +
-      (drillSector ? '' : ' · click a sector to see its industries');
+      (drillSector || levelMode === 'basic' ? '' : ' · click a sector to see its industries');
 
     const activeCol = industrySortCol || ('p:' + selectedPeriod);
     const arrow = industrySortCol ? (industrySortAsc ? ' ↑' : ' ↓') : ' ↓';
@@ -1361,7 +1393,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
 
     const row = e.target.closest('[data-sector]');
     if (!row) return;
-    if (!drillSector) return openSector(row.dataset.sector);
+    if (!drillSector && levelMode === 'sector') return openSector(row.dataset.sector);
     selectedIndustry = row.dataset.sector;
     renderIndustries();
   });
@@ -1593,7 +1625,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
     downloadCsv(sortedIndustries(industries).map(i => {
       const row = {
         ...(drillSector ? { Sector: drillSector } : {}),
-        [levelOne()]: i.sector,
+        [levelOne().replace(' ', '_')]: i.sector,
         Stocks: i.total,
         Avg_RS: isNum(i.avgRs) ? Number(i.avgRs.toFixed(1)) : null,
         Pct_Above_50EMA: isNum(i.pct50) ? Number(i.pct50.toFixed(1)) : null,
@@ -1606,7 +1638,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
       });
       row.Phase = phaseOf(i);
       return row;
-    }), drillSector ? 'industry_trends.csv' : 'sector_trends.csv');
+    }), levelMode === 'basic' ? 'basic_industry_trends.csv' : drillSector ? 'industry_trends.csv' : 'sector_trends.csv');
   });
 
   $('export-stocks').addEventListener('click', () => {
@@ -1627,7 +1659,7 @@ footer { margin-top: 10px; text-align: center; color: var(--text-faint); font-si
       Pct_12M: s['12M'],
       Dist_EMA_50: s.dist50,
       New_52W_High: s.new52
-    })), (selectedIndustry && drillSector ? 'industry_' : 'sector_') + (selectionName() || 'stocks').replace(/[^a-z0-9]+/gi, '_').toLowerCase() + '.csv');
+    })), (levelMode === 'basic' ? 'basic_' : selectedIndustry && drillSector ? 'industry_' : 'sector_') + (selectionName() || 'stocks').replace(/[^a-z0-9]+/gi, '_').toLowerCase() + '.csv');
   });
 
   /* ---------- Chart drawer ---------- */
